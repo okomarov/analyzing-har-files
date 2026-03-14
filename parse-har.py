@@ -238,6 +238,25 @@ def build_requests(har_data: dict, page_idx: int = 0) -> list[dict]:
         body = get_request_body(entry)
         static = is_static_asset(entry)
 
+        # Detailed timing breakdown from HAR timings object
+        raw_timings = entry.get("timings", {})
+        timing_breakdown = {
+            "blocked": max(0, raw_timings.get("blocked", -1)),
+            "dns": max(0, raw_timings.get("dns", -1)),
+            "connect": max(0, raw_timings.get("connect", -1)),
+            "ssl": max(0, raw_timings.get("ssl", -1)),
+            "send": max(0, raw_timings.get("send", -1)),
+            "wait": max(0, raw_timings.get("wait", -1)),
+            "receive": max(0, raw_timings.get("receive", -1)),
+            "queueing": max(0, raw_timings.get("_blocked_queueing", -1)),
+        }
+
+        # Extract useful response headers
+        resp_headers = {h["name"].lower(): h["value"] for h in entry.get("response", {}).get("headers", [])}
+        vercel_id = resp_headers.get("x-vercel-id", "")
+        vercel_cache = resp_headers.get("x-vercel-cache", "")
+        server_timing = resp_headers.get("server-timing", "")
+
         requests.append({
             "index": len(requests),
             "method": method,
@@ -254,6 +273,10 @@ def build_requests(har_data: dict, page_idx: int = 0) -> list[dict]:
             "end": relative_start + duration,
             "server_wait": server_wait,
             "size": size,
+            "timing": timing_breakdown,
+            "vercel_id": vercel_id,
+            "vercel_cache": vercel_cache,
+            "server_timing": server_timing,
         })
 
     requests.sort(key=lambda r: r["start"])
@@ -492,7 +515,6 @@ def cmd_request_detail(requests: list[dict], index: int):
     print(f"  Type:        {r['resource_type']}")
     print(f"  Start:       +{format_ms(r['start'])}")
     print(f"  Duration:    {format_ms(r['duration'])}")
-    print(f"  Server wait: {format_ms(r['server_wait'])}")
     print(f"  End:         +{format_ms(r['end'])}")
     print(f"  Size:        {format_size(r['size'])}")
     if r["action"]:
@@ -502,6 +524,24 @@ def cmd_request_detail(requests: list[dict], index: int):
         if len(r["body"]) > 200:
             body += "..."
         print(f"  Body:        {body}")
+
+    # Timing breakdown
+    t = r.get("timing", {})
+    parts = []
+    for key in ["queueing", "blocked", "dns", "connect", "ssl", "send", "wait", "receive"]:
+        v = t.get(key, 0)
+        if v > 0.5:  # Only show non-trivial phases
+            parts.append(f"{key}={format_ms(v)}")
+    if parts:
+        print(f"  Timing:      {' → '.join(parts)}")
+
+    # Infrastructure headers
+    if r.get("vercel_id"):
+        print(f"  Vercel ID:   {r['vercel_id']}")
+    if r.get("vercel_cache"):
+        print(f"  Vercel cache: {r['vercel_cache']}")
+    if r.get("server_timing"):
+        print(f"  Server-Timing: {r['server_timing']}")
 
 
 def cmd_diff(file1: str, file2: str, args):
